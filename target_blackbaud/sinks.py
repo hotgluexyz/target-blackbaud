@@ -15,7 +15,6 @@ class ContactsSink(BlackbaudSink):
     campaigns = None
     contact_type = "Contact"
 
-
     def search_constituent_by_email(self, email: str):
         endpoint = f"constituent/v1/constituents/search?search_text={email}"
 
@@ -161,12 +160,20 @@ class ContactsSink(BlackbaudSink):
         mapping = self.validate_output(mapping)
         if custom_fields:
             mapping["custom_fields"] = custom_fields
+        record_hash = self.build_record_hash(mapping)
+        for state in reversed(self.latest_state["bookmarks"][self.name]):
+            if (
+                not state.get("success")
+                and state.get("hash") == record_hash
+                and state.get("id")
+            ):
+                mapping["id"] = state["id"]
+                break
         return mapping
 
     def upsert_record(self, record, context) -> None:
         """Process the record."""
-        custom_fields = record.get("custom_fields")
-        record = {key: value for key, value in record.items() if key != "custom_fields"}
+        custom_fields = record.pop("custom_fields", None)
         if record.get("id"):
             id = record.get("id")
             update_record = record.copy()
@@ -183,6 +190,7 @@ class ContactsSink(BlackbaudSink):
             response = self.request_api("POST", endpoint=url, request_data=record)
             id = response.json().get("id")
             self.logger.info(f"{self.contact_type} created with id: {id}")
+            record["id"] = id
             self.upsert_custom_fields(id, custom_fields)
             return id, True, {}
 
