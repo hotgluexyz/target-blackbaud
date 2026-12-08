@@ -1,6 +1,8 @@
 """Blackbaud target sink class, which handles writing streams."""
 from collections.abc import Sequence
 from datetime import datetime, timezone
+from functools import cached_property
+from math import isfinite
 
 from target_blackbaud.client import BlackbaudBatchSink, BlackbaudNativeSink, BlackbaudSink
 from hotglue_models_crm.crm import Contact, Deal
@@ -38,6 +40,142 @@ class ContactsSink(BlackbaudSink):
         )
         return BlackbaudNativeSink.created_id(response), True, {}
 
+    @cached_property
+    def custom_field_categories(self):
+        categories = BlackbaudNativeSink.list_records(
+            self,
+            "constituent/v1/constituents/customfields/categories/details",
+        )
+        details = {}
+        for category in categories:
+            if not isinstance(category, dict):
+                continue
+            name = category.get("name")
+            if not isinstance(name, str) or not name:
+                continue
+            if name in details:
+                raise ValueError(
+                    "Duplicate Blackbaud custom field category "
+                    "metadata: " + name
+                )
+            details[name] = category
+        return details
+
+    @cached_property
+    def custom_field_options(self):
+        return {}
+
+    def get_custom_field_options(self, category):
+        if category not in self.custom_field_options:
+            values = BlackbaudNativeSink.list_records(
+                self,
+                "constituent/v1/constituents/customfields/categories/values",
+                params={"category_name": category},
+            )
+            if not values or any(
+                not isinstance(value, str) for value in values
+            ):
+                raise ValueError(
+                    "Blackbaud custom field category "
+                    + category
+                    + " did not return usable allowed values"
+                )
+            self.custom_field_options[category] = set(values)
+        return self.custom_field_options[category]
+
+    def validate_custom_fields(self, custom_fields):
+        if not custom_fields:
+            return
+        if not isinstance(custom_fields, list):
+            raise ValueError("Contact custom_fields must be a list")
+
+        categories = {}
+        duplicates = set()
+        for field in custom_fields:
+            if not isinstance(field, dict):
+                raise ValueError("Contact custom fields must be objects")
+            if field.get("value") in (None, "") or field.get("id"):
+                continue
+            category = field.get("label") or field.get("name")
+            if not isinstance(category, str) or not category:
+                raise ValueError(
+                    "Contact custom fields require a name or label"
+                )
+            if category in categories:
+                duplicates.add(category)
+            categories[category] = field["value"]
+
+        if not categories:
+            return
+
+        if duplicates:
+            raise ValueError(
+                "Duplicate Contact custom field categories: "
+                + ", ".join(sorted(duplicates))
+            )
+
+        unsupported = set(categories) - set(self.custom_field_categories)
+        if unsupported:
+            raise ValueError(
+                "Unsupported Blackbaud custom field categories: "
+                + ", ".join(sorted(unsupported))
+            )
+
+        for category, value in categories.items():
+            field_type = self.custom_field_categories[category].get("type")
+            if field_type == "Boolean" and type(value) is not bool:
+                raise ValueError(
+                    "Contact custom field "
+                    + category
+                    + " requires a boolean value"
+                )
+            if field_type in ("Number", "Currency") and (
+                type(value) not in (int, float) or not isfinite(value)
+            ):
+                raise ValueError(
+                    "Contact custom field "
+                    + category
+                    + " requires a finite number"
+                )
+            if field_type == "Number" and value <= 0:
+                raise ValueError(
+                    "Contact custom field "
+                    + category
+                    + " requires a positive number"
+                )
+            if field_type in (
+                "Text",
+                "Date",
+                "CodeTableEntry",
+                "ConstituentId",
+            ) and not isinstance(value, str):
+                raise ValueError(
+                    "Contact custom field "
+                    + category
+                    + " requires a string value"
+                )
+            if field_type == "FuzzyDate" and (
+                not isinstance(value, dict)
+                or any(
+                    key in value
+                    and value[key] is not None
+                    and type(value[key]) is not int
+                    for key in ("d", "m", "y")
+                )
+            ):
+                raise ValueError(
+                    "Contact custom field "
+                    + category
+                    + " requires a fuzzy date with integer d, m, and y values"
+                )
+            if (
+                field_type == "CodeTableEntry"
+                and value not in self.get_custom_field_options(category)
+            ):
+                raise ValueError(
+                    "Invalid value for Blackbaud custom field category: " + category
+                )
+
     def upsert_custom_fields(self, constituent_id, custom_fields):
         if custom_fields and not constituent_id:
             raise ValueError("Blackbaud create response did not contain a constituent ID")
@@ -66,6 +204,7 @@ class ContactsSink(BlackbaudSink):
     def preprocess_record(self, record: dict, context: dict) -> dict:
         
         custom_fields = record.get("custom_fields")
+        self.validate_custom_fields(custom_fields)
         record = self.validate_input(record)
 
         mapping = {
