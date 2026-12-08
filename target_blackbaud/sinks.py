@@ -15,7 +15,6 @@ class ContactsSink(BlackbaudSink):
     campaigns = None
     contact_type = "Contact"
 
-
     def search_constituent_by_email(self, email: str):
         endpoint = f"constituent/v1/constituents/search?search_text={email}"
 
@@ -31,8 +30,42 @@ class ContactsSink(BlackbaudSink):
         resp_json = response.json()
         return resp_json
 
+    def create_constituent_custom_field(self, record):
+        response = self.request_api(
+            "POST",
+            ConstituentCustomFieldsSink.endpoint,
+            request_data=record,
+        )
+        return BlackbaudNativeSink.created_id(response), True, {}
+
+    def upsert_custom_fields(self, constituent_id, custom_fields):
+        if custom_fields and not constituent_id:
+            raise ValueError("Blackbaud create response did not contain a constituent ID")
+        for field in custom_fields or []:
+            if not isinstance(field, dict) or field.get("value") in (None, ""):
+                continue
+            category = field.get("label") or field.get("name")
+            if not category and not field.get("id"):
+                raise ValueError("Contact custom fields require a name or label")
+            record = {
+                "parent_id": str(constituent_id),
+                "value": field["value"],
+            }
+            if category:
+                record["category"] = category
+            if field.get("id"):
+                record["id"] = str(field["id"])
+            ConstituentCustomFieldsSink.upsert_custom_field(
+                self,
+                record,
+                lambda record=record: self.create_constituent_custom_field(record),
+                endpoint=ConstituentCustomFieldsSink.endpoint,
+                parent_endpoint=ConstituentCustomFieldsSink.parent_endpoint,
+            )
+
     def preprocess_record(self, record: dict, context: dict) -> dict:
         
+        custom_fields = record.get("custom_fields")
         record = self.validate_input(record)
 
         mapping = {
@@ -125,10 +158,22 @@ class ContactsSink(BlackbaudSink):
 
 
         mapping = self.validate_output(mapping)
+        if custom_fields:
+            mapping["custom_fields"] = custom_fields
+        record_hash = self.build_record_hash(mapping)
+        for state in reversed(self.latest_state["bookmarks"][self.name]):
+            if (
+                not state.get("success")
+                and state.get("hash") == record_hash
+                and state.get("id")
+            ):
+                mapping["id"] = state["id"]
+                break
         return mapping
 
     def upsert_record(self, record, context) -> None:
         """Process the record."""
+        custom_fields = record.pop("custom_fields", None)
         if record.get("id"):
             id = record.get("id")
             update_record = record.copy()
@@ -138,12 +183,15 @@ class ContactsSink(BlackbaudSink):
                     "PATCH", endpoint=url, request_data=update_record
                 )
             self.logger.info(f"{self.name} updated with id: {id}")
+            self.upsert_custom_fields(id, custom_fields)
             return id, True, {"is_updated": True}
         else:
             url = self.endpoint
             response = self.request_api("POST", endpoint=url, request_data=record)
             id = response.json().get("id")
             self.logger.info(f"{self.contact_type} created with id: {id}")
+            record["id"] = id
+            self.upsert_custom_fields(id, custom_fields)
             return id, True, {}
 
 class OpportunitiesSink(BlackbaudSink):
@@ -368,7 +416,9 @@ class ConstituentCustomFieldsSink(BlackbaudNativeSink):
     parent_endpoint = "constituent/v1/constituents"
     relation_fields = [{"field": "parent_id", "objectName": "constituents"}]
 
-    def upsert_record(self, record, context):
+    def upsert_custom_field(self, record, create, endpoint=None, parent_endpoint=None):
+        endpoint = endpoint or self.endpoint
+        parent_endpoint = parent_endpoint or self.parent_endpoint
         remote_id = record.get("id")
         if "value" not in record:
             raise ValueError(
@@ -379,8 +429,9 @@ class ConstituentCustomFieldsSink(BlackbaudNativeSink):
                 raise ValueError(
                     "parent_id and category are required to create or match a custom field"
                 )
-            fields = self.list_records(
-                f"{self.parent_endpoint}/{record['parent_id']}/customfields"
+            fields = BlackbaudNativeSink.list_records(
+                self,
+                f"{parent_endpoint}/{record['parent_id']}/customfields"
             )
             matches = [f for f in fields if f.get("category") == record["category"]]
             if len(matches) > 1:
@@ -392,11 +443,17 @@ class ConstituentCustomFieldsSink(BlackbaudNativeSink):
         if remote_id:
             self.request_api(
                 "PATCH",
-                f"{self.endpoint}/{remote_id}",
+                f"{endpoint}/{remote_id}",
                 request_data={"value": record["value"]},
             )
             return str(remote_id), True, {"is_updated": True}
-        return super().upsert_record(record, context)
+        return create()
+
+    def upsert_record(self, record, context):
+        return self.upsert_custom_field(
+            record,
+            lambda: BlackbaudNativeSink.upsert_record(self, record, context),
+        )
 
 
 class GiftCustomFieldsSink(ConstituentCustomFieldsSink):
