@@ -137,12 +137,6 @@ class ContactsSink(BlackbaudSink):
                     + category
                     + " requires a finite number"
                 )
-            if field_type == "Number" and value <= 0:
-                raise ValueError(
-                    "Contact custom field "
-                    + category
-                    + " requires a positive number"
-                )
             if field_type in (
                 "Text",
                 "Date",
