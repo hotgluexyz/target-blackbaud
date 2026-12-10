@@ -9,6 +9,21 @@ from hotglue_models_crm.crm import Contact, Deal
 from target_blackbaud.constants import countries
 
 
+CUSTOM_FIELD_PREFIX = "cf__"
+
+
+def custom_field_category(field):
+    """Return the Blackbaud category from a unified custom-field entry."""
+    category = field.get("label") or field.get("name")
+    if (
+        not field.get("label")
+        and isinstance(category, str)
+        and category.startswith(CUSTOM_FIELD_PREFIX)
+    ):
+        return category[len(CUSTOM_FIELD_PREFIX) :]
+    return category
+
+
 class ContactsSink(BlackbaudSink):
     """Blackbaud target sink class."""
     endpoint = "constituent/v1/constituents"
@@ -96,7 +111,7 @@ class ContactsSink(BlackbaudSink):
                 raise ValueError("Contact custom fields must be objects")
             if field.get("value") in (None, "") or field.get("id"):
                 continue
-            category = field.get("label") or field.get("name")
+            category = custom_field_category(field)
             if not isinstance(category, str) or not category:
                 raise ValueError(
                     "Contact custom fields require a name or label"
@@ -176,7 +191,7 @@ class ContactsSink(BlackbaudSink):
         for field in custom_fields or []:
             if not isinstance(field, dict) or field.get("value") in (None, ""):
                 continue
-            category = field.get("label") or field.get("name")
+            category = custom_field_category(field)
             if not category and not field.get("id"):
                 raise ValueError("Contact custom fields require a name or label")
             record = {
