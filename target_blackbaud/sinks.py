@@ -310,8 +310,8 @@ class ConstituentsSink(BlackbaudNativeSink):
         if self.config.get("disambiguate_email_matches_by_last_name"):
             params["limit"] = 50
             matches = self.list_records(f"{self.endpoint}/search", params=params)
-            if len(matches) <= 1:
-                return matches[0] if matches else None
+            if not matches:
+                return None
             return self._disambiguate_by_last_name(matches, last)
 
         response = self.request_api("GET", f"{self.endpoint}/search", params=params)

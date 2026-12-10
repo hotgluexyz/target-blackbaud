@@ -289,6 +289,43 @@ def test_ambiguous_email_no_last_overlap_creates(api, run_target):
     assert state["summary"]["constituents"]["success"] == 1
 
 
+@pytest.mark.parametrize(
+    "existing, expected_id",
+    [
+        ({"last": "Donor"}, "1"),
+        ({"last": "Other"}, "99"),
+        ({"type": "Organization", "name": "Oscorp"}, "99"),
+    ],
+)
+def test_single_email_match_resolves_by_last_name(
+    api, run_target, existing, expected_id
+):
+    api.get(
+        BASE + "constituent/v1/constituents/search", json={"value": [{"id": "1"}]}
+    )
+    api.get(BASE + "constituent/v1/constituents/1", json={"id": "1", **existing})
+    record = {
+        "externalId": "single-match",
+        "first": "Jane",
+        "last": "Donor",
+        "type": "Individual",
+        "email": {"address": "shared@example.com", "type": "Email"},
+    }
+    if expected_id == "99":
+        add_json(
+            api,
+            "POST",
+            "constituent/v1/constituents",
+            {k: v for k, v in record.items() if k != "externalId"},
+            {"id": "99"},
+        )
+    state = run_target(
+        [("constituents", record)],
+        config={"disambiguate_email_matches_by_last_name": True},
+    )
+    assert state["bookmarks"]["constituents"][0]["id"] == expected_id
+
+
 def test_ambiguous_email_resolves_match_on_later_search_page(api, run_target):
     search = "constituent/v1/constituents/search"
     api.get(
