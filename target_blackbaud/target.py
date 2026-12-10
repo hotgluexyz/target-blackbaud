@@ -99,7 +99,7 @@ class TargetBlackbaud(TargetHotglue):
             th.BooleanType,
             default=False,
             description=(
-                "When multiple constituents match an email, resolve by last name "
+                "When one or more constituents match an email, resolve by last name "
                 "(case-insensitive). If several share that last name, use the first "
                 "search result. If none match, create a new constituent. Default "
                 "false: fail on ambiguous email matches."
