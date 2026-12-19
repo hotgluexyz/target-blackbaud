@@ -1139,3 +1139,71 @@ def test_managed_refresh_uses_hotglue_not_local_client_secrets(
         [("gifts", gift())], config={"expires_in": 1, "_refresh_token_via_hg_api": True}
     )
     assert state["summary"]["gifts"]["success"] == 1
+
+
+def batch_gift_constituent(**extra):
+    return {"externalId": "move-1", "id": "304", "constituent_id": "2", **extra}
+
+
+def test_batch_gift_constituent_moves_gift(api, run_target):
+    add_json(
+        api,
+        "PATCH",
+        "gft-gifts/v2/batchgifts/304",
+        {"constituent": {"id": "2"}},
+        {"errors": []},
+    )
+    state = run_target([("batch_gift_constituents", batch_gift_constituent())])
+    bookmark = state["bookmarks"]["batch_gift_constituents"][0]
+    assert bookmark["success"] is True
+    assert bookmark["id"] == "304"
+    assert bookmark["externalId"] == "move-1"
+    assert state["summary"]["batch_gift_constituents"]["updated"] == 1
+    assert len(api.calls) == 1
+
+
+def test_batch_gift_constituent_errors_in_ok_response_fail(api, run_target):
+    add_json(
+        api,
+        "PATCH",
+        "gft-gifts/v2/batchgifts/304",
+        {"constituent": {"id": "2"}},
+        {
+            "errors": [
+                {
+                    "error_code": "ConstituentIdNotFound",
+                    "error_message": "The provided constituent ID was not found.",
+                }
+            ]
+        },
+    )
+    state = run_target([("batch_gift_constituents", batch_gift_constituent())])
+    bookmark = state["bookmarks"]["batch_gift_constituents"][0]
+    assert bookmark["success"] is False
+    assert "ConstituentIdNotFound" in bookmark["error"]
+    assert "The provided constituent ID was not found." in bookmark["error"]
+    assert state["summary"]["batch_gift_constituents"]["fail"] == 1
+
+
+@pytest.mark.parametrize(
+    "status, message", [(404, "Batch gift not found"), (400, "Invalid constituent")]
+)
+def test_batch_gift_constituent_http_error_fails(api, run_target, status, message):
+    api.patch(
+        BASE + "gft-gifts/v2/batchgifts/304", status=status, json={"message": message}
+    )
+    state = run_target([("batch_gift_constituents", batch_gift_constituent())])
+    bookmark = state["bookmarks"]["batch_gift_constituents"][0]
+    assert bookmark["success"] is False
+    assert str(status) in bookmark["error"]
+    assert message in bookmark["error"]
+    assert len(api.calls) == 1
+
+
+@pytest.mark.parametrize("missing", ["id", "constituent_id"])
+def test_batch_gift_constituent_requires_ids(api, run_target, missing):
+    record = batch_gift_constituent()
+    record.pop(missing)
+    state = run_target([("batch_gift_constituents", record)])
+    assert state["summary"]["batch_gift_constituents"]["fail"] == 1
+    assert len(api.calls) == 0

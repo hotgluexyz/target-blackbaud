@@ -1,4 +1,5 @@
 """Blackbaud target sink class, which handles writing streams."""
+import json
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from functools import cached_property
@@ -704,6 +705,34 @@ class GiftBatchesSink(BlackbaudNativeSink):
             "POST", self.endpoint, request_data=self.api_payload(record)
         )
         return self.created_id(response, "batch_id"), True, {}
+
+
+class BatchGiftConstituentsSink(BlackbaudNativeSink):
+    """Move a pending batch gift to another constituent."""
+
+    name = "batch_gift_constituents"
+    endpoint = "gft-gifts/v2/batchgifts"
+
+    def upsert_record(self, record, context):
+        gift_id = record.get("id")
+        constituent_id = record.get("constituent_id")
+        if not gift_id:
+            raise ValueError("id is required")
+        if not constituent_id:
+            raise ValueError("constituent_id is required")
+        response = self.request_api(
+            "PATCH",
+            f"{self.endpoint}/{gift_id}",
+            request_data={"constituent": {"id": str(constituent_id)}},
+        )
+        # Blackbaud returns HTTP 200 for rejected edits and lists them in errors.
+        body = response.json()
+        if body.get("errors") != []:
+            raise ValueError(
+                "Blackbaud batch gift update failed: "
+                + json.dumps(body.get("errors", body))
+            )
+        return str(gift_id), True, {"is_updated": True}
 
 
 class GiftsSink(BlackbaudBatchSink):

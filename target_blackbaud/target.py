@@ -11,6 +11,7 @@ from target_blackbaud.auth import BlackbaudAuthenticator
 from target_blackbaud.sinks import (
     ActionsSink,
     AddressesSink,
+    BatchGiftConstituentsSink,
     ConstituentCustomFieldsSink,
     ConstituentsSink,
     ContactsSink,
@@ -37,6 +38,7 @@ SINK_TYPES = [
     GiftCustomFieldsSink,
     RecurringGiftStatusesSink,
     GiftBatchesSink,
+    BatchGiftConstituentsSink,
 ]
 
 
