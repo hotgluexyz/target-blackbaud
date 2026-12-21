@@ -55,6 +55,7 @@ Blackbaud IDs are sent as strings. Other native fields pass through unless noted
 | `recurring_gift_statuses` | Requires `gift_id` and `gift_status`: `Active`, `Held`, or `Cancelled`; PUT to the recurring-gift status endpoint. |
 | `gift_batches` | Create a batch using native fields such as `batch_description`, `batch_number`, `expected_number`, `expected_batch_total`. Existing IDs skip. |
 | `gifts` in batch mode | Add up to 50 gifts per request to the specified batch. Existing gift IDs skip; this mode does not patch gifts. |
+| `batch_gift_constituents` | Requires `id` (a pending batch gift) and `constituent_id`; PATCH the batch gift's constituent. A response with any `errors` fails the record. Never adds or deletes gifts. |
 
 Custom-field values preserve JSON types, including `false`, zero, decimals,
 ISO date strings and fuzzy-date objects. A patch sends only `value`. The path ID
